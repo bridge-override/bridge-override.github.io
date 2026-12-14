@@ -50,7 +50,7 @@ input{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px s
 <form id="f"><div class="wrap"><textarea id="in" rows="1" placeholder="Message your AI" autocomplete="off"></textarea><button class="pri" id="go" type="submit">Send</button></div></form>
 <dialog id="dlg"><h2 style="margin:0;font-size:1.1rem">Connection</h2>
 <label for="s">Server address (from chat_gateway.py)</label><input id="s" placeholder="https://something.trycloudflare.com" spellcheck="false" autocomplete="off">
-<label for="t">Token</label><input id="t" type="password" spellcheck="false" autocomplete="off">
+<label for="t">Password</label><input id="t" type="password" spellcheck="false" autocomplete="current-password">
 <div id="test"></div><div class="row"><button id="chk" type="button">Test</button><button class="pri" id="save" type="button">Save</button></div></dialog>
 <script>
 (function(){
@@ -60,7 +60,8 @@ function put(k,v){try{localStorage.setItem(K+k,JSON.stringify(v))}catch(e){}}
 var cfg=get('cfg',{s:'http://127.0.0.1:8090',t:''}),chat=get('chat',[]),uid=get('uid',null),busy=null;
 if(!uid){uid=Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(16)),function(b){return('0'+b.toString(16)).slice(-2)}).join('');put('uid',uid)}
 var h=new URLSearchParams(location.hash.slice(1)),fromHash=!!h.get('s');
-if(h.get('s')||h.get('t')){cfg={s:(h.get('s')||cfg.s).replace(/\/+$/,''),t:h.get('t')||cfg.t};put('cfg',cfg);history.replaceState(null,'',location.pathname+location.search)}
+if(!/^[0-9a-f]{128}$/.test(cfg.t||''))cfg.t='';
+if(h.get('s')||h.get('t')){if(h.get('s')){cfg={s:h.get('s').replace(/\/+$/,''),t:cfg.t};put('cfg',cfg)}history.replaceState(null,'',location.pathname+location.search)}
 
 /* ---------- small markdown ---------- */
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
@@ -137,7 +138,7 @@ async function send(text){
     var r=await fetch(cfg.s.replace(/\/+$/,'')+'/v1/chat/completions',{method:'POST',signal:ac.signal,
       headers:{'Content-Type':'application/json','Authorization':'Bearer '+cfg.t,'X-Kobold-User':uid},
       body:JSON.stringify({stream:true,messages:chat.slice(0,-1).map(function(x){return{role:x.role,content:x.content}})})});
-    if(!r.ok){var e='';try{e=(await r.json()).error}catch(x){}throw new Error(r.status===401?'The token is wrong. Open Settings and paste the token again.':(e||('Server answered '+r.status)))}
+    if(!r.ok){var e='';try{e=(await r.json()).error}catch(x){}throw new Error(r.status===401?'The password is wrong. Open Settings and type it again.':(e||('Server answered '+r.status)))}
     dot('ok');
     var rd=r.body.getReader(),dec=new TextDecoder(),buf='';
     for(;;){
@@ -158,18 +159,23 @@ async function send(text){
 }
 async function check(){
   var o=$('test');o.textContent='Testing...';
-  try{var r=await fetch($('s').value.trim().replace(/\/+$/,'')+'/v1/models',{headers:{Authorization:'Bearer '+$('t').value.trim()}});
-    o.textContent=r.ok?'Connected.':(r.status===401?'Token rejected.':(r.status===502?'Gateway is up, but run_llama.py is not running.':'Server answered '+r.status));dot(r.ok?'ok':'bad')}
-  catch(e){o.textContent='Cannot reach this address.';dot('bad')}
+  try{var tk=$('t').value?await sha512($('t').value):cfg.t;var r=await fetch($('s').value.trim().replace(/\/+$/,'')+'/v1/models',{headers:{Authorization:'Bearer '+tk}});
+    o.textContent=r.ok?'Connected.':(r.status===401?'Password rejected.':(r.status===502?'Gateway is up, but run_llama.py is not running.':'Server answered '+r.status));dot(r.ok?'ok':'bad')}
+  catch(e){o.textContent=(e instanceof TypeError)?'Cannot reach this address.':e.message;dot('bad')}
 }
 $('f').onsubmit=function(e){e.preventDefault();var t=$('in').value.trim();if(!t||busy)return;$('in').value='';$('in').style.height='';send(t)};
 $('go').onclick=function(){if(busy)busy.abort()};
 $('in').oninput=function(){this.style.height='auto';this.style.height=Math.min(this.scrollHeight,200)+'px'};
 $('in').onkeydown=function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('f').requestSubmit()}};
 $('new').onclick=function(){if(busy)busy.abort();chat=[];put('chat',chat);render()};
-$('cfg').onclick=function(){$('s').value=cfg.s;$('t').value=cfg.t;$('test').textContent='';$('dlg').showModal()};
+$('cfg').onclick=function(){$('s').value=cfg.s;$('t').value='';$('t').placeholder=cfg.t?'saved - type to change it':'';$('test').textContent='';$('dlg').showModal()};
 $('chk').onclick=check;
-$('save').onclick=function(){cfg={s:$('s').value.trim().replace(/\/+$/,''),t:$('t').value.trim()};put('cfg',cfg);$('dlg').close();check2()};
+$('save').onclick=async function(){var t=cfg.t;try{if($('t').value)t=await sha512($('t').value)}catch(e){$('test').textContent=e.message;return}cfg={s:$('s').value.trim().replace(/\/+$/,''),t:t};put('cfg',cfg);$('dlg').close();check2()};
+async function sha512(s){
+  if(!(window.crypto&&crypto.subtle))throw new Error('Open this page over https (or on localhost) so the password can be hashed.');
+  var b=await crypto.subtle.digest('SHA-512',new TextEncoder().encode(s));
+  return Array.prototype.map.call(new Uint8Array(b),function(x){return('0'+x.toString(16)).slice(-2)}).join('');
+}
 async function refreshAddr(){
   if(fromHash||!/\.github\.io$/.test(location.hostname))return false;
   try{
